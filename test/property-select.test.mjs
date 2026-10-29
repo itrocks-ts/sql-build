@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const { Count, ProjectionError, Select, sqlBuildDependsOn } = require('@itrocks/sql-build')
 const { sqlJoinDependsOn } = require('@itrocks/sql-join')
-const { like } = require('@itrocks/sql-functions')
+const { between, like, SqlFunction } = require('@itrocks/sql-functions')
 
 const scalar = name => ({ name, scalar: true })
 const country = { table: 'countries', columns: { code: scalar('iso_code'), name: scalar('name') } }
@@ -197,13 +197,62 @@ test('trusted functions and numbered placeholders share one parameter stream', (
 		assert.match(query.sql, /`quantity` LIKE \$2/)
 		assert.match(query.sql, /IN \(\$3\)/)
 		assert.match(query.sql, /LIMIT \$4 OFFSET \$5$/)
-		const malformed = like('x')
-		malformed.sql = ' BETWEEN ? AND ?'
-		assert.throws(() => projection([], { number: malformed }), /exactly one placeholder/)
 	}
 	finally {
 		sqlBuildDependsOn({ placeholderOf: () => '?' })
 	}
+})
+
+test('between binds both inclusive bounds across queries and numbered placeholders', () =>
+{
+	sqlBuildDependsOn({ placeholderOf: position => `$${position}` })
+	try {
+		const conditions = { number: between(2000, 2010), 'lines.quantity': between(2, 4) }
+		const queries = [
+			new Select(invoice, ['number'], conditions).build(),
+			projection([], conditions, { rootIds: [7], limit: 5, offset: 2 }),
+			new Count(invoice, conditions).build()
+		]
+		for (const query of queries) {
+			assert.match(query.sql, /`invoice_number` BETWEEN \$1 AND \$2/)
+			assert.match(query.sql, /`quantity` BETWEEN \$3 AND \$4/)
+			assert.deepEqual(query.values.slice(0, 4), [2000, 2010, 2, 4])
+		}
+		assert.deepEqual(queries[1].values, [2000, 2010, 2, 4, 7, 5, 2])
+		assert.match(queries[1].sql, /LIMIT \$6 OFFSET \$7$/)
+		assert.match(queries[2].sql, /EXISTS/)
+		const reversed = projection([], { number: between(2010, 2000) })
+		assert.deepEqual(reversed.values, [2010, 2000])
+		const literal = "x' OR 1 = 1 --"
+		const bound = projection([], { number: between(literal, 'z') })
+		assert.deepEqual(bound.values, [literal, 'z'])
+		assert.ok(!bound.sql.includes(literal))
+	}
+	finally {
+		sqlBuildDependsOn({ placeholderOf: () => '?' })
+	}
+})
+
+test('predicates delegate custom functions and support any number of operands', () =>
+{
+	class Custom extends SqlFunction
+	{
+		build(placeholderOf, offset)
+		{
+			return new SqlFunction('custom', ' IN (?, ?, ?)', [3, 5, 7]).build(placeholderOf, offset)
+		}
+	}
+	sqlBuildDependsOn({ placeholderOf: position => `$${position}` })
+	try {
+		const query = projection([], { number: new Custom('custom', '', undefined) }, { limit: 2 })
+		assert.match(query.sql, /`invoice_number` IN \(\$1, \$2, \$3\)/)
+		assert.match(query.sql, /LIMIT \$4$/)
+		assert.deepEqual(query.values, [3, 5, 7, 2])
+		const empty = projection([], { number: new SqlFunction('present', ' IS NOT NULL', []) })
+		assert.match(empty.sql, /`invoice_number` IS NOT NULL/)
+		assert.deepEqual(empty.values, [])
+	}
+	finally { sqlBuildDependsOn({ placeholderOf: () => '?' }) }
 })
 
 test('metadata adapters control object fields without record construction or runtime value reads', () =>

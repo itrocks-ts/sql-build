@@ -215,7 +215,9 @@ Stable pagination assumes a fixed dataset and correctly declared singular relati
 ### Predicates and errors
 
 Count and projection share the flat AND compiler. Equality binds an operand, null uses `IS NULL`, and existing trusted
-`SqlFunction` operators must contain exactly one placeholder. Object criteria compare joined identities; object null
+`SqlFunction` operators supply their SQL fragment and bound operands through `build(placeholderOf, offset)`.
+The builder trusts their implementation without checking operand counts or specific function types.
+Object criteria compare joined identities; object null
 checks absence. The builder does not transform operand values or accept request SQL.
 
 Known plural criteria compile to correlated `EXISTS`. Conditions under the same plural prefix constrain the same

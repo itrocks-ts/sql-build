@@ -108,12 +108,9 @@ export class Where<TableDefinition = unknown, ColumnDefinition = unknown>
 		}
 		if (value === null) return `${column} IS NULL`
 		if (value instanceof SqlFunction) {
-			if (value.sql.split('?').length !== 2) {
-				throw new Error(`SQL function '${value.name}' must contain exactly one placeholder`)
-			}
-			const sql = column + value.sql.replace('?', depends.placeholderOf(values.length + 1))
-			values.push(value.value)
-			return sql
+			const query = value.build(depends.placeholderOf, values.length)
+			values.push(...query.values)
+			return column + query.sql
 		}
 		values.push(value)
 		return `${column} = ${depends.placeholderOf(values.length)}`
