@@ -329,3 +329,53 @@ test('array criteria use bound IN operands, including empty sets', () => {
 	assert.ok(!query.sql.includes("B' OR 1=1"))
 	assert.match(projection([], { number: [] }).sql, /1 = 0/)
 })
+
+
+test('logical groups preserve nested precedence, repeated properties and bound values', () => {
+	const { AND, OR, and, or, range } = require('@itrocks/sql-functions')
+	const conditions = { [OR]: {
+		number: 1,
+		[AND]: { p0: and(2, range(3, 4)), [OR]: [{ number: 5 }, { number: or(6, null) }] }
+	} }
+	const query = projection(['number'], conditions)
+	assert.deepEqual(query.values, [1, 2, 3, 4, 5, 6])
+	assert.match(query.sql, /WHERE \(`t0`\.`invoice_number` = \? OR \(\(`t0`\.`p0` = \? AND/)
+	assert.match(query.sql, /OR `t0`\.`invoice_number` IS NULL/)
+	assert.equal(fromWhere(query), fromWhere(new Count(invoice, conditions).build()))
+	assert.deepEqual(new Count(invoice, conditions).build().values, query.values)
+})
+
+test('OR branches use independent existence predicates and retain roots without matching relations', () => {
+	const { OR } = require('@itrocks/sql-functions')
+	const query = projection(['number'], { [OR]: { number: 7, 'tags.name': like('A%'), 'lines.price': 2 } })
+	assert.equal((query.sql.match(/EXISTS \(/g) ?? []).length, 2)
+	assert.match(query.sql, /`invoice_number` = \? OR EXISTS/)
+	assert.match(query.sql, /\) OR EXISTS/)
+	assert.deepEqual(query.values, [7, 'A%', 2])
+	const singular = projection(['number'], { [OR]: { number: 7, 'shipping.city.country.name': 'France' } })
+	assert.doesNotMatch(singular.sql, /INNER JOIN/)
+})
+
+test('AND within OR keeps criteria on one collection row, without multiplying roots', () => {
+	const { AND, OR } = require('@itrocks/sql-functions')
+	const query = projection(['number'], { [OR]: { number: 7, [AND]: { 'lines.price': 2, 'lines.quantity': 3 } } })
+	assert.equal((query.sql.match(/EXISTS \(/g) ?? []).length, 1)
+	assert.match(query.sql, /`price` = \? AND .*`quantity` = \?/)
+	assert.deepEqual(query.values, [7, 2, 3])
+})
+
+test('logical functions number nested operands and preserve empty-group identities', () => {
+	const { AND, OR, and, between, isNull, or } = require('@itrocks/sql-functions')
+	sqlBuildDependsOn({ placeholderOf: position => `$${position}` })
+	try {
+		const query = projection(['number'], { number: or(and(between(1, 2), 3), isNull(), [4, 5]) })
+		assert.deepEqual(query.values, [1, 2, 3, 4, 5])
+		assert.match(query.sql, /BETWEEN \$1 AND \$2/)
+		assert.match(query.sql, /IN \(\$4, \$5\)/)
+	}
+	finally { sqlBuildDependsOn({ placeholderOf: () => '?' }) }
+	for (const [conditions, truth] of [[{ [AND]: {} }, 1], [{ [AND]: [] }, 1],
+		[{ [OR]: {} }, 0], [{ [OR]: [] }, 0], [{ number: and() }, 1], [{ number: or() }, 0]]) {
+		assert.match(projection(['number'], conditions).sql, new RegExp(`WHERE 1 = ${truth}`))
+	}
+})

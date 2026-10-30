@@ -89,11 +89,11 @@ Pass `query.sql` and `query.values` to a database driver that supports `?` place
 - Scalar paths may cross the object and one-to-many relationships supported by phase 1 of `@itrocks/sql-join`.
 - Nested output columns receive their property path as an SQL alias by default.
 - An explicit `{ path, alias }` selection replaces the automatic output alias.
-- All entries in `where` are combined with `AND`, in insertion order.
+- Ordinary entries in `where` are combined with `AND`, in insertion order. Symbol groups select `AND` or `OR`.
 - A normal filter uses `= ?`; `null` uses `IS NULL`; an
   [`SqlFunction`](https://github.com/itrocks-ts/sql-functions) supplies its comparison and value.
 - Projecting a relationship path itself is rejected. Select a scalar descendant such as `client.name`.
-- `build()` retains joined row semantics for plural projections. Logical condition trees, hydration and writes are
+- `build()` retains joined row semantics for plural projections. Hydration and writes are
   outside this builder. Use `buildProjection()` for one row per root and explicit object field mappings.
 
 ## API
@@ -243,3 +243,17 @@ binding.
 
 An array criterion matches any supplied value through a parameterised SQL `IN` predicate. An empty array matches
 no rows. All operands are bound separately; they are never interpolated into SQL.
+
+
+## Logical search groups
+
+Import `AND`, `OR`, `and()` and `or()` from
+[`@itrocks/sql-functions`](https://github.com/itrocks-ts/sql-functions#logical-conditions).
+Both `Select` builders and `Count` accept recursive symbol groups in their criteria. Nested groups are parenthesised;
+all leaf operands share the same ordered parameter stream, including custom numbered placeholders.
+
+Projection and count criteria on plural paths use correlated `EXISTS` predicates. Flat `AND` conditions on the same
+collection share one matching child. A logical subgroup has its own existence scope; separate groups may match
+separate children. `OR` branches can match a root property or a related row independently. Singular joins in a logical
+condition tree preserve roots until the predicates are evaluated. Array groups support repeated property names.
+An empty `AND` is true and an empty `OR` is false.

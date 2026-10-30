@@ -1,3 +1,4 @@
+import { conditionPaths }    from '@itrocks/sql-functions'
 import { Joins }             from '@itrocks/sql-join'
 import { RelationshipGraph } from '@itrocks/sql-join'
 import { depends }           from './dependencies'
@@ -34,7 +35,7 @@ export class Count<TableDefinition = unknown, ColumnDefinition = unknown>
 	build(): SqlQuery
 	{
 		const graph = new RelationshipGraph<TableDefinition, ColumnDefinition>(
-			this.tableDefinition, graphPaths(Object.keys(this.where.conditions)), this.options.aliasPrefix
+			this.tableDefinition, graphPaths(conditionPaths(this.where.conditions)), this.options.aliasPrefix
 		)
 		const where = this.where.buildGraph(graph, this.options.rootIds)
 		const sql = `SELECT COUNT(*) AS ${depends.quoteIdentifier('count')}\nFROM ${graphTables(graph, where.joins)}`

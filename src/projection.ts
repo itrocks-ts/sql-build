@@ -1,3 +1,4 @@
+import { conditionPaths }    from '@itrocks/sql-functions'
 import { Joins }             from '@itrocks/sql-join'
 import { RelationshipError } from '@itrocks/sql-join'
 import { RelationshipGraph } from '@itrocks/sql-join'
@@ -33,8 +34,11 @@ export function buildProjection<T, C>(
 	}
 	const orderBy = [...(options.orderBy ?? [])]
 	if (!orderBy.some(order => order.path === 'id')) orderBy.push({ path: 'id' })
-	const requestedPaths = [...selected.map(selection => selection.path), ...Object.keys(where.conditions),
-		...orderBy.map(order => order.path)]
+	const requestedPaths = [
+		...selected.map(selection => selection.path),
+		...conditionPaths(where.conditions),
+		...orderBy.map(order => order.path)
+	]
 	// Discover object expansion from metadata; only the final complete graph allocates SQL query aliases.
 	const discovery = new RelationshipGraph<T, C>(table, graphPaths(requestedPaths), aliasPrefix)
 	const expanded = selected.map(selection => {

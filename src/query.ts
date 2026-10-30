@@ -1,3 +1,4 @@
+import { LogicalConditions } from '@itrocks/sql-functions'
 import { RelationshipGraph } from '@itrocks/sql-join'
 
 export type ColumnSelection = string | {
@@ -39,4 +40,4 @@ export type SqlQuery = {
 	values: readonly unknown[]
 }
 
-export type WhereConditions = Readonly<Record<string, unknown>>
+export type WhereConditions = LogicalConditions
