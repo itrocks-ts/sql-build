@@ -1,4 +1,6 @@
 import { AND }                from '@itrocks/sql-functions'
+import { isNotNull }          from '@itrocks/sql-functions'
+import { isNull }             from '@itrocks/sql-functions'
 import { LogicalFunction }    from '@itrocks/sql-functions'
 import { OR }                 from '@itrocks/sql-functions'
 import { SqlFunction }        from '@itrocks/sql-functions'
@@ -7,6 +9,7 @@ import { JoinMode }           from '@itrocks/sql-join'
 import { Joins }              from '@itrocks/sql-join'
 import { RelationshipGraph }  from '@itrocks/sql-join'
 import { columnReferenceSql } from './column-reference'
+import { qualified }          from './column-reference'
 import { depends }            from './dependencies'
 import { graphReference }     from './graph-reference'
 import { ProjectionError }    from './projection-error'
@@ -17,6 +20,11 @@ type Scope<T, C> = {
 	children: Map<string, Scope<T, C>>
 	conditions: [string, unknown][]
 	joins: Join<T | undefined, C>[]
+}
+
+function checksNull(value: unknown): boolean
+{
+	return value instanceof SqlFunction && (value.name === isNull.name || value.name === isNotNull.name)
 }
 
 export class Where<TableDefinition = unknown, ColumnDefinition = unknown>
@@ -39,7 +47,14 @@ export class Where<TableDefinition = unknown, ColumnDefinition = unknown>
 	{
 		const values: unknown[] = []
 		const sql = this.logical(
-			this.conditions, 'AND', (path, value) => this.predicate(columnReferenceSql(this.joins, path), value, values)
+			this.conditions, 'AND', (path, value) => {
+				const join = checksNull(value) ? this.joins.add(path) : null
+				if (!join) return this.predicate(columnReferenceSql(this.joins, path), value, values)
+				const column = join.rightColumn === 'id' && join.leftColumn !== 'id'
+					? qualified(join.leftAlias, join.leftColumn)
+					: qualified(join.rightAlias, 'id')
+				return this.predicate(column, value, values)
+			}
 		)
 		if ((this.conditions[AND] !== undefined) || (this.conditions[OR] !== undefined)) {
 			for (const join of this.joins.getOrderedJoins()) {
@@ -81,9 +96,13 @@ export class Where<TableDefinition = unknown, ColumnDefinition = unknown>
 				scope.conditions = []
 			}
 			for (const [path, value] of Object.entries(conditions)) {
-				const reference = graphReference(graph, path)
-				const scope     = reference.node ? scopes.get(reference.node.path)! : root
-				scope.conditions.push([reference.sql, value])
+				const reference  = graphReference(graph, path)
+				const scope      = reference.node ? scopes.get(reference.node.path)! : root
+				const relation   = reference.node?.relationship
+				const foreignKey = checksNull(value) && !path.endsWith('.id') && relation?.multiplicity === 'one'
+					&& !relation.through && relation.rightColumn === 'id' && relation.leftColumn !== 'id'
+				const column = foreignKey ? qualified(reference.node!.joins[0].leftAlias, relation.leftColumn) : reference.sql
+				scope.conditions.push([column, value])
 			}
 			const render = (scope: Scope<TableDefinition, ColumnDefinition>): string[] => {
 				const parts = scope.conditions.map(([column, value]) => this.predicate(column, value, values))

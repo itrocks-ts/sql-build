@@ -54,5 +54,5 @@
 		"test:types": "tsc --ignoreConfig --module nodenext --noEmit --types node test/*.test.ts"
 	},
 	"types": "./cjs/sql-build.d.ts",
-	"version": "0.5.0"
+	"version": "0.6.0"
 }

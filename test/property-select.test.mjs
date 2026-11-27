@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const { Count, ProjectionError, Select, sqlBuildDependsOn } = require('@itrocks/sql-build')
 const { sqlJoinDependsOn } = require('@itrocks/sql-join')
-const { between, like, SqlFunction } = require('@itrocks/sql-functions')
+const { between, isNotNull, isNull, like, SqlFunction } = require('@itrocks/sql-functions')
 
 const scalar = name => ({ name, scalar: true })
 const country = { table: 'countries', columns: { code: scalar('iso_code'), name: scalar('name') } }
@@ -53,6 +53,16 @@ function fromWhere(query)
 {
 	return query.sql.slice(query.sql.indexOf('\nFROM')).split('\nORDER BY')[0]
 }
+
+test('owned to-one presence tests use the source foreign key in counts and projections', () => {
+	for (const [condition, operator] of [[isNull(), 'IS NULL'], [isNotNull(), 'IS NOT NULL']]) {
+		const where = { customer: condition }
+		for (const query of [new Count(invoice, where).build(), projection(['number'], where)]) {
+			assert.ok(query.sql.includes('WHERE `t0`.`customer_id` ' + operator))
+			assert.deepEqual(query.values, [])
+		}
+	}
+})
 
 test('SQL-01/03/05: scalar metadata, shared paths and deterministic aliases', () =>
 {
