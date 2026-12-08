@@ -207,6 +207,14 @@ The technical `id` and `<relation>.id` paths refer to storage identities even wh
 Scalar order paths use their stored values; object paths use identity. Ascending root id is appended unless explicit.
 An omitted or empty order uses ascending root id. Duplicate order paths and unknown options reject.
 
+Packages can compose the `ProjectionSort` class exported by `@itrocks/sql-build`. A composed class
+registers handlers through its constructor's `RegisterProjectionSort` argument. For each requested ordering property,
+the first matching handler can supply an ordering expression at that position, extra criteria and supporting query
+fragments. Extra criteria are deduplicated and inserted before the final identity criterion. The projection context
+can build a separate unfiltered, unordered projection of the same model. Handlers receive ordinary property paths
+and supply trusted SQL fragments. Predicates, bound values and pagination continue through the standard builder.
+See the [projection sort benchmark](docs/projection-sort-benchmark.md) for the construction cost.
+
 Limit and offset must be nonnegative safe integers. Offset requires a limit; zero limit is a bound zero, not unlimited.
 Omission is unbounded. Limits, offsets, criteria and deduplicated root identities all use the placeholder dependency
 in one parameter stream. Empty root ids add an always-false predicate; other ids intersect with the criteria.

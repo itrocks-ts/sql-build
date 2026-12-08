@@ -25,9 +25,11 @@ export type ProjectionField<C = unknown> = {
 export type ProjectionOptions = {
 	limit?:   number
 	offset?:  number
-	orderBy?: readonly { path: string, descending?: boolean }[]
+	orderBy?: readonly ProjectionOrder[]
 	rootIds?: readonly unknown[]
 }
+
+export type ProjectionOrder = { path: string, descending?: boolean }
 
 export type ProjectionQuery<C = unknown, T = unknown> = SqlQuery & {
 	readonly columns: readonly ProjectionColumn<C>[]

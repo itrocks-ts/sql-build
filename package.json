@@ -22,6 +22,7 @@
 		"README.md",
 		"cjs",
 		"docs/dependencies.md",
+		"docs/projection-sort-benchmark.md",
 		"!*.map"
 	],
 	"homepage": "https://it.rocks",
@@ -54,5 +55,5 @@
 		"test:types": "tsc --ignoreConfig --module nodenext --noEmit --types node test/*.test.ts"
 	},
 	"types": "./cjs/sql-build.d.ts",
-	"version": "0.6.0"
+	"version": "0.7.0"
 }

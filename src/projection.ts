@@ -1,25 +1,31 @@
-import { conditionPaths }    from '@itrocks/sql-functions'
-import { Joins }             from '@itrocks/sql-join'
-import { RelationshipError } from '@itrocks/sql-join'
-import { RelationshipGraph } from '@itrocks/sql-join'
-import { qualified }         from './column-reference'
-import { depends }           from './dependencies'
-import { graphPaths }        from './graph-reference'
-import { graphReference }    from './graph-reference'
-import { singular }          from './graph-reference'
-import { ProjectionError }   from './projection-error'
-import { ColumnSelection }   from './query'
-import { ProjectionColumn }  from './query'
-import { ProjectionField }   from './query'
-import { ProjectionOptions } from './query'
-import { ProjectionQuery }   from './query'
-import { graphTables }       from './tables'
-import { Where }             from './where'
+import { conditionPaths }        from '@itrocks/sql-functions'
+import { Joins }                 from '@itrocks/sql-join'
+import { RelationshipError }     from '@itrocks/sql-join'
+import { RelationshipGraph }     from '@itrocks/sql-join'
+import { qualified }             from './column-reference'
+import { depends }               from './dependencies'
+import { graphPaths }            from './graph-reference'
+import { graphReference }        from './graph-reference'
+import { singular }              from './graph-reference'
+import { ProjectionError }       from './projection-error'
+import { prepareProjectionSort } from './projection-sort'
+import { ColumnSelection }       from './query'
+import { ProjectionColumn }      from './query'
+import { ProjectionField }       from './query'
+import { ProjectionOptions }     from './query'
+import { ProjectionQuery }       from './query'
+import { graphTables }           from './tables'
+import { Where }                 from './where'
 
 type Selection = { path: string, objectFields?: readonly string[] }
 
 export function buildProjection<T, C>(
-	table: T, selections: readonly ColumnSelection[], where: Where<T, C>, options: ProjectionOptions, aliasPrefix = ''
+	table:      T,
+	selections: readonly ColumnSelection[],
+	where:      Where<T, C>,
+	options:    ProjectionOptions,
+	aliasPrefix = '',
+	ordered     = true
 ): ProjectionQuery<C, T>
 {
 	validateOptions(options)
@@ -33,7 +39,13 @@ export function buildProjection<T, C>(
 		throw new ProjectionError('invalid-path')
 	}
 	const orderBy = [...(options.orderBy ?? [])]
-	if (!orderBy.some(order => order.path === 'id')) orderBy.push({ path: 'id' })
+	const sort    = prepareProjectionSort(
+		table, orderBy, aliasPrefix,
+		columns => buildProjection(table, columns, new Where(table), {}, '', false)
+	)
+	if (ordered && !orderBy.some(order => order.path === 'id')) {
+		orderBy.push({ path: 'id' })
+	}
 	const requestedPaths = [
 		...selected.map(selection => selection.path),
 		...conditionPaths(where.conditions),
@@ -41,19 +53,26 @@ export function buildProjection<T, C>(
 	]
 	// Discover object expansion from metadata; only the final complete graph allocates SQL query aliases.
 	const discovery = new RelationshipGraph<T, C>(table, graphPaths(requestedPaths), aliasPrefix)
-	const expanded = selected.map(selection => {
+	const expanded  = selected.map(selection => {
 		const node = graphReference(discovery, selection.path).node
 		singular(node)
 		const object = !!node?.relationship && !selection.path.endsWith('.id')
 		if (!object) {
-			if (selection.objectFields !== undefined) throw new ProjectionError('unsupported-selection', selection.path)
-			return { ...selection, fields: undefined }
+			if (selection.objectFields !== undefined) {
+				throw new ProjectionError('unsupported-selection', selection.path)
+			}
+			return {
+				...selection,
+				fields: undefined
+			}
 		}
-		const fields = selection.objectFields ?? directFields<T, C>(node!.tableDefinition!)
+		const fields    = selection.objectFields ?? directFields<T, C>(node!.tableDefinition!)
 		const fullPaths = fields.map(field => `${selection.path}.${field}`)
 		graphPaths(fields)
-		if (new Set(fields).size !== fields.length) throw new ProjectionError('invalid-path', selection.path)
-		const fieldGraph = new RelationshipGraph<T, C>(table, graphPaths(fullPaths), aliasPrefix)
+		if (new Set(fields).size !== fields.length) {
+			throw new ProjectionError('invalid-path', selection.path)
+		}
+		const fieldGraph       = new RelationshipGraph<T, C>(table, graphPaths(fullPaths), aliasPrefix)
 		const leaves: string[] = []
 		for (const field of fields) {
 			const fieldNode = graphReference(fieldGraph, `${selection.path}.${field}`).node
@@ -61,15 +80,20 @@ export function buildProjection<T, C>(
 			if (fieldNode?.relationship && !field.endsWith('.id') && (field !== 'id')) {
 				leaves.push(`${field}.id`, ...directFields<T, C>(fieldNode.tableDefinition!).map(leaf => `${field}.${leaf}`))
 			}
-			else leaves.push(field)
+			else {
+				leaves.push(field)
+			}
 		}
 		requestedPaths.push(...leaves.map(field => `${selection.path}.${field}`))
-		return { ...selection, fields: [...new Set(leaves)] }
+		return {
+			...selection,
+			fields: [...new Set(leaves)]
+		}
 	})
-	const graph = new RelationshipGraph<T, C>(table, graphPaths(requestedPaths), aliasPrefix)
+	const graph            = new RelationshipGraph<T, C>(table, graphPaths(requestedPaths), aliasPrefix)
 	const output: string[] = []
-	const aliases = new Map<string, string>()
-	const add = (sql: string): string => {
+	const aliases          = new Map<string, string>()
+	const add              = (sql: string): string => {
 		let alias = aliases.get(sql)
 		if (alias === undefined) {
 			alias = `p${aliases.size}`
@@ -78,11 +102,11 @@ export function buildProjection<T, C>(
 		}
 		return alias
 	}
-	const rootIdentityAlias = add(qualified(graph.rootAlias(), 'id'))
+	const rootIdentityAlias              = add(qualified(graph.rootAlias(), 'id'))
 	const columns: ProjectionColumn<C>[] = expanded.map(selection => {
-		const reference = graphReference(graph, selection.path)
 		const fields: ProjectionField<C>[] = []
 		const presence: { alias: string, path: string }[] = []
+		const reference = graphReference(graph, selection.path)
 		const addIdentity = (path: string, relativePath: string): void => {
 			const alias = add(qualified(graph.getPath(path).alias, 'id'))
 			if (!fields.some(field => field.relativePath === relativePath)) {
@@ -92,44 +116,65 @@ export function buildProjection<T, C>(
 		let ancestor = reference.node
 		while (ancestor) {
 			if (ancestor.relationship) presence.unshift({
-				alias: add(qualified(ancestor.alias, 'id')), path: ancestor.path
+				alias: add(qualified(ancestor.alias, 'id')),
+				path:  ancestor.path
 			})
-			ancestor = ancestor.parentPath ? graph.getPath(ancestor.parentPath) : undefined
+			ancestor = ancestor.parentPath
+				? graph.getPath(ancestor.parentPath)
+				: undefined
 		}
 		if (selection.fields === undefined) {
-			fields.push({ alias: add(reference.sql), definition: reference.definition, relativePath: '',
-				role: reference.definition === undefined ? 'identity' : 'value' })
+			fields.push({
+				alias:        add(reference.sql),
+				definition:   reference.definition,
+				relativePath: '',
+				role:         (reference.definition === undefined) ? 'identity' : 'value'
+			})
 		}
 		else {
 			addIdentity(selection.path, 'id')
 			for (const field of selection.fields) {
 				const fullPath = `${selection.path}.${field}`
-				const leaf = graphReference(graph, fullPath)
+				const leaf     = graphReference(graph, fullPath)
 				singular(leaf.node)
 				let parent = leaf.node
 				while (parent && (parent.path !== selection.path)) {
-					if (parent.relationship) addIdentity(parent.path, `${parent.path.slice(selection.path.length + 1)}.id`)
-					parent = parent.parentPath ? graph.getPath(parent.parentPath) : undefined
+					if (parent.relationship) {
+						addIdentity(parent.path, `${parent.path.slice(selection.path.length + 1)}.id`)
+					}
+					parent = parent.parentPath
+						? graph.getPath(parent.parentPath)
+						: undefined
 				}
-				if (!fields.some(existing => existing.relativePath === field)) fields.push({
-					alias: add(leaf.sql), definition: leaf.definition, relativePath: field,
-					role: leaf.definition === undefined ? 'identity' : 'value'
-				})
+				if (!fields.some(existing => existing.relativePath === field)) {
+					fields.push({
+						alias:        add(leaf.sql),
+						definition:   leaf.definition,
+						relativePath: field,
+						role:         (leaf.definition === undefined) ? 'identity' : 'value'
+					})
+				}
 			}
 		}
-		return { fields, kind: selection.fields === undefined ? 'scalar' : 'object',
-			objectFields: selection.fields, path: selection.path, presence }
+		return {
+			fields,
+			kind:         (selection.fields === undefined) ? 'scalar' : 'object',
+			objectFields: selection.fields,
+			path:         selection.path,
+			presence
+		}
 	})
 	const order = orderBy.map(item => {
 		const reference = graphReference(graph, item.path)
 		singular(reference.node)
-		return `${reference.sql} ${item.descending ? 'DESC' : 'ASC'}`
+		return `${sort?.expressions.get(item.path) ?? reference.sql} ${item.descending ? 'DESC' : 'ASC'}`
 	})
 	const predicate = where.buildGraph(graph, options.rootIds)
-	const values = [...predicate.values]
-	let sql = `SELECT ${output.join(', ')}\nFROM ${graphTables(graph, predicate.joins)}`
+	const values    = [...predicate.values]
+	let sql         = `${sort?.prefix ?? ''}SELECT${sort?.hints ?? ''} ${output.join(', ')}`
+		+ `\nFROM ${graphTables(graph, predicate.joins)}${sort?.joins ?? ''}`
 	if (predicate.sql) sql += `\n${predicate.sql}`
-	sql += `\nORDER BY ${order.join(', ')}`
+	if (order.length)  sql += `\nORDER BY ${order.join(', ')}`
 	if (options.limit !== undefined) {
 		values.push(options.limit)
 		sql += `\nLIMIT ${depends.placeholderOf(values.length)}`
@@ -143,13 +188,17 @@ export function buildProjection<T, C>(
 
 function directFields<T, C>(table: T): readonly string[]
 {
-	if (depends.objectFieldsOf) return depends.objectFieldsOf(table)
+	if (depends.objectFieldsOf) {
+		return depends.objectFieldsOf(table)
+	}
 	const fields: string[] = []
 	for (const path of new Joins<T, C>(table).getColumnDefinitions('').keys()) {
 		if (path === 'id') continue
 		try {
 			const node = new RelationshipGraph<T, C>(table, [path]).getPath(path)
-			if (!node.relationship && (node.multiplicity === 'one')) fields.push(path)
+			if (!node.relationship && (node.multiplicity === 'one')) {
+				fields.push(path)
+			}
 		}
 		catch (error) {
 			// An unmapped relation is not a directly stored scalar field.
