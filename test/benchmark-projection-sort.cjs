@@ -14,7 +14,7 @@ function buildQueries(mode, baseline, fixture)
 {
 	if ((mode === 'composed') || (mode === 'tree')) {
 		require('@itrocks/compose').compose(__dirname, {
-			'@itrocks/sql-build:ProjectionSort': '@itrocks/tree-property/mysql-sort:MysqlSort'
+			'@itrocks/sql-build:ProjectionSort': '@itrocks/tree-property:MysqlSort'
 		})
 	}
 	const { File }                        = require('@itrocks/class-file')
